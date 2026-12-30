@@ -52,12 +52,6 @@ import { getActiveInterpreterLegacy } from '../envExt/api.legacy';
 
 type StoredPythonEnvironment = PythonEnvironment & { store?: boolean };
 
-// Upper bound on how long `getActiveInterpreter` may block its caller. Resolving the active
-// interpreter can wait on a full environment refresh (especially with the environments
-// extension enabled), which would otherwise delay language server startup.
-const GET_ACTIVE_INTERPRETER_TIMEOUT_MS = 100;
-const ACTIVE_INTERPRETER_TIMED_OUT = Symbol('activeInterpreterTimedOut');
-
 // Key prefix for the persisted (cross-restart) last-known active interpreter, one entry per workspace.
 const LAST_KNOWN_ACTIVE_INTERPRETER_KEY_PREFIX = 'lastKnownActiveInterpreter:';
 
@@ -293,26 +287,9 @@ export class InterpreterService implements Disposable, IInterpreterService {
             this.inFlightActiveInterpreter.set(key, resolution);
         }
 
-        // Don't block callers (notably language server startup) on a potentially slow
-        // environment discovery/refresh. If resolution doesn't complete promptly, return the
-        // last-known interpreter (or undefined on a cold start). The resolution promise is not
-        // abandoned, so listeners are still notified of the real value once it becomes available:
-        // the env-extension path reports via the environments API (see getActiveInterpreterLegacy),
-        // and the native path reports via `_onConfigChanged` once auto-selection completes.
-        const result = await Promise.race([
-            resolution,
-            sleep(GET_ACTIVE_INTERPRETER_TIMEOUT_MS).then(() => ACTIVE_INTERPRETER_TIMED_OUT),
-        ]);
-        if (result !== ACTIVE_INTERPRETER_TIMED_OUT) {
-            return result as StoredPythonEnvironment | undefined;
-        }
-        // Prefer the value resolved earlier this session; otherwise fall back to the persisted
-        // value from a previous session so warm restarts still serve a real interpreter quickly.
-        const cached = this.lastKnownActiveInterpreter.get(key);
-        if (cached) {
-            return cached.env;
-        }
-        return this.getPersistedActiveInterpreterState(key).value;
+        // Wait for the real resolution (including the environments extension's initial
+        // selection) before answering callers such as Pylance startup and diagnostics.
+        return resolution;
     }
 
     private getPersistedActiveInterpreterState(key: string): IPersistentState<StoredPythonEnvironment | undefined> {

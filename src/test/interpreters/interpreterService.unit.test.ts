@@ -331,7 +331,7 @@ suite('Interpreters service', () => {
         expect(reportActiveInterpreterChangedStub.notCalled).to.be.equal(true);
     });
 
-    suite('getActiveInterpreter (non-blocking)', () => {
+    suite('getActiveInterpreter (waits for resolution)', () => {
         const pythonPath = path.join('usr', 'bin', 'python3');
         let activatedEnvLaunch: TypeMoq.IMock<IActivatedEnvironmentLaunch>;
 
@@ -361,7 +361,32 @@ suite('Interpreters service', () => {
             expect(result).to.equal(env1);
         });
 
-        test('Returns the last-known interpreter when resolution is slow', async () => {
+        test('Waits for slow resolution and returns the resolved interpreter', async () => {
+            const env1 = { path: pythonPath } as any;
+            pyenvs.setup((p) => p.getInterpreterDetails(TypeMoq.It.isAny())).returns(() => delayed(env1, 250));
+
+            const service = new InterpreterService(serviceContainer, pyenvs.object);
+            const start = Date.now();
+            const result = await service.getActiveInterpreter(undefined);
+
+            expect(result).to.equal(env1);
+            expect(Date.now() - start).to.be.at.least(200);
+        });
+
+        test('Waits for slow resolution before returning undefined', async () => {
+            pyenvs
+                .setup((p) => p.getInterpreterDetails(TypeMoq.It.isAny()))
+                .returns(() => delayed(undefined, 250));
+
+            const service = new InterpreterService(serviceContainer, pyenvs.object);
+            const start = Date.now();
+            const result = await service.getActiveInterpreter(undefined);
+
+            expect(result).to.equal(undefined);
+            expect(Date.now() - start).to.be.at.least(200);
+        });
+
+        test('Does not serve a stale cached interpreter when resolution is slow', async () => {
             const env1 = { path: pythonPath } as any;
             const env2 = { path: path.join('usr', 'bin', 'other') } as any;
             let count = 0;
@@ -369,49 +394,15 @@ suite('Interpreters service', () => {
                 .setup((p) => p.getInterpreterDetails(TypeMoq.It.isAny()))
                 .returns(() => {
                     count += 1;
-                    return count === 1 ? Promise.resolve(env1) : delayed(env2, 1000);
+                    return count === 1 ? Promise.resolve(env1) : delayed(env2, 250);
                 });
 
             const service = new InterpreterService(serviceContainer, pyenvs.object);
-            // First call resolves quickly and caches the value.
             const first = await service.getActiveInterpreter(undefined);
             expect(first).to.equal(env1);
 
-            // Second call's resolution is slow, so the cached value is served promptly.
-            const start = Date.now();
             const second = await service.getActiveInterpreter(undefined);
-            expect(Date.now() - start).to.be.lessThan(900);
-            expect(second).to.equal(env1);
-        });
-
-        test('Returns undefined on a cold start when resolution times out', async () => {
-            pyenvs
-                .setup((p) => p.getInterpreterDetails(TypeMoq.It.isAny()))
-                .returns(() => delayed({ path: pythonPath } as any, 1000));
-
-            const service = new InterpreterService(serviceContainer, pyenvs.object);
-            const start = Date.now();
-            const result = await service.getActiveInterpreter(undefined);
-
-            expect(Date.now() - start).to.be.lessThan(900);
-            expect(result).to.equal(undefined);
-        });
-
-        test('Background resolution still populates the cache after a timeout', async () => {
-            const env1 = { path: pythonPath } as any;
-            pyenvs.setup((p) => p.getInterpreterDetails(TypeMoq.It.isAny())).returns(() => delayed(env1, 200));
-
-            const service = new InterpreterService(serviceContainer, pyenvs.object);
-            // First call times out and returns undefined, but its resolution keeps running.
-            const first = await service.getActiveInterpreter(undefined);
-            expect(first).to.equal(undefined);
-
-            // Give the background resolution time to complete and populate the cache.
-            await delayed(undefined, 400);
-
-            // A subsequent slow call now serves the value resolved in the background.
-            const second = await service.getActiveInterpreter(undefined);
-            expect(second).to.equal(env1);
+            expect(second).to.equal(env2);
         });
 
         test('De-duplicates concurrent resolutions for the same workspace', async () => {
@@ -445,19 +436,20 @@ suite('Interpreters service', () => {
             expect(workspacePersistedValues.get('lastKnownActiveInterpreter:key')).to.deep.equal(env1);
         });
 
-        test('Serves the persisted interpreter on a cold start when resolution times out', async () => {
+        test('Waits for slow resolution instead of serving a persisted interpreter', async () => {
             const persisted = { path: path.join('usr', 'bin', 'persisted') } as any;
+            const resolved = { path: path.join('usr', 'bin', 'resolved') } as any;
             workspacePersistedValues.set('lastKnownActiveInterpreter:key', persisted);
             pyenvs
                 .setup((p) => p.getInterpreterDetails(TypeMoq.It.isAny()))
-                .returns(() => delayed({ path: pythonPath } as any, 1000));
+                .returns(() => delayed(resolved, 250));
 
             const service = new InterpreterService(serviceContainer, pyenvs.object);
             const start = Date.now();
             const result = await service.getActiveInterpreter(undefined);
 
-            expect(Date.now() - start).to.be.lessThan(900);
-            expect(result).to.equal(persisted);
+            expect(result).to.equal(resolved);
+            expect(Date.now() - start).to.be.at.least(200);
         });
 
         test('Exact-resource lookup bypasses workspace timeout and cached state', async () => {
