@@ -1012,6 +1012,15 @@ export interface PythonProjectCreationApi {
      */
     registerPythonProjectCreator(creator: PythonProjectCreator): Disposable;
 }
+export type FolderPythonClassificationSource = 'explicit' | 'detected' | 'none';
+
+export interface FolderPythonClassification {
+    readonly folderUri: Uri;
+    readonly folderName: string;
+    readonly isPython: boolean;
+    readonly source: FolderPythonClassificationSource;
+}
+
 export interface PythonProjectGetterApi {
     /**
      * Get all python projects.
@@ -1025,6 +1034,12 @@ export interface PythonProjectGetterApi {
      * @returns The project or `undefined` if not found.
      */
     getPythonProject(uri: Uri): PythonProject | undefined;
+
+    /**
+     * Optional extension to query a workspace folder's Python classification
+     * (including explicit `isPython: false` vetoes from `.code-workspace`).
+     */
+    getFolderClassification?(uri: Uri): FolderPythonClassification | undefined;
 }
 
 export interface PythonProjectModifyApi {

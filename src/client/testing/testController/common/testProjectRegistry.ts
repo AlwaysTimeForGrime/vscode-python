@@ -133,13 +133,25 @@ export class TestProjectRegistry {
             }
 
             const envExtApi = await getEnvExtApi();
+            const workspaceClassification = envExtApi.getFolderClassification?.(workspaceUri);
+            if (workspaceClassification?.isPython === false && workspaceClassification.source === 'explicit') {
+                traceInfo(
+                    `[test-by-project] Workspace ${workspaceUri.fsPath} is explicitly marked non-Python; skipping test project discovery`,
+                );
+                return [];
+            }
+
             const allProjects = envExtApi.getPythonProjects();
             traceInfo(`[test-by-project] Found ${allProjects.length} total Python projects from API`);
 
-            // Filter to projects within this workspace
-            const workspaceProjects = allProjects.filter((project) =>
-                isParentPath(project.uri.fsPath, workspaceUri.fsPath),
-            );
+            // Filter to projects within this workspace and not explicitly marked non-Python
+            const workspaceProjects = allProjects.filter((project) => {
+                if (!isParentPath(project.uri.fsPath, workspaceUri.fsPath)) {
+                    return false;
+                }
+                const projectClassification = envExtApi.getFolderClassification?.(project.uri);
+                return !(projectClassification?.isPython === false && projectClassification.source === 'explicit');
+            });
             traceInfo(`[test-by-project] Filtered to ${workspaceProjects.length} projects in workspace`);
 
             if (workspaceProjects.length === 0) {

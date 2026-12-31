@@ -227,6 +227,82 @@ suite('TestProjectRegistry', () => {
             expect(projects[0].projectUri.fsPath).to.equal(workspaceUri.fsPath);
         });
 
+        test('should return empty array without default fallback when folder is explicitly non-Python', async () => {
+            const workspaceUri = Uri.file('/workspace/web');
+
+            sandbox.stub(envExtApiInternal, 'useEnvExtension').returns(true);
+            sandbox.stub(envExtApiInternal, 'getEnvExtApi').resolves({
+                getPythonProjects: () => [{ name: 'web', uri: workspaceUri }],
+                getFolderClassification: () => ({
+                    folderUri: workspaceUri,
+                    folderName: 'web',
+                    isPython: false,
+                    source: 'explicit',
+                }),
+            } as any);
+
+            const projects = await registry.discoverAndRegisterProjects(workspaceUri);
+
+            expect(projects).to.be.an('array').that.is.empty;
+            expect(registry.getProjectsArray(workspaceUri)).to.be.empty;
+        });
+
+        test('should filter out nested projects explicitly marked non-Python', async () => {
+            const workspaceUri = Uri.file('/workspace');
+            const pythonUri = Uri.file('/workspace/py');
+            const webUri = Uri.file('/workspace/web');
+
+            const mockPythonEnv: PythonEnvironment = {
+                name: 'env1',
+                displayName: 'Python 3.11',
+                shortDisplayName: 'Python 3.11',
+                displayPath: '/usr/bin/python3',
+                version: '3.11.8',
+                environmentPath: Uri.file('/usr/bin/python3'),
+                sysPrefix: '/usr',
+                execInfo: { run: { executable: '/usr/bin/python3' } },
+                envId: { id: 'env1', managerId: 'manager1' },
+            };
+
+            sandbox.stub(envExtApiInternal, 'useEnvExtension').returns(true);
+            sandbox.stub(envExtApiInternal, 'getEnvExtApi').resolves({
+                getPythonProjects: () => [
+                    { name: 'py', uri: pythonUri },
+                    { name: 'web', uri: webUri },
+                ],
+                getFolderClassification: (uri: Uri) =>
+                    uri.fsPath === webUri.fsPath
+                        ? { folderUri: webUri, folderName: 'web', isPython: false, source: 'explicit' }
+                        : { folderUri: uri, folderName: path.basename(uri.fsPath), isPython: true, source: 'explicit' },
+                getEnvironment: sandbox.stub().resolves(mockPythonEnv),
+            } as any);
+
+            const projects = await registry.discoverAndRegisterProjects(workspaceUri);
+
+            expect(projects).to.have.length(1);
+            expect(projects[0].projectUri.fsPath).to.equal(pythonUri.fsPath);
+        });
+
+        test('should keep default fallback when classification is non-explicit none', async () => {
+            const workspaceUri = Uri.file('/workspace/unclassified');
+
+            sandbox.stub(envExtApiInternal, 'useEnvExtension').returns(true);
+            sandbox.stub(envExtApiInternal, 'getEnvExtApi').resolves({
+                getPythonProjects: () => [],
+                getFolderClassification: () => ({
+                    folderUri: workspaceUri,
+                    folderName: 'unclassified',
+                    isPython: false,
+                    source: 'none',
+                }),
+            } as any);
+
+            const projects = await registry.discoverAndRegisterProjects(workspaceUri);
+
+            expect(projects).to.have.length(1);
+            expect(projects[0].projectUri.fsPath).to.equal(workspaceUri.fsPath);
+        });
+
         test('should fallback to default project on API error', async () => {
             const workspaceUri = Uri.file('/workspace');
 
